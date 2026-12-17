@@ -40,7 +40,7 @@ public class Tournament {
         return Collections.unmodifiableCollection(results.values());
     }
 
-    void addResult(GameResult result) {
+    public void addResult(GameResult result) {
         if (result.game() < 0 || result.game() >= config.games()
                 || results.putIfAbsent(result.game(), result) != null) {
             throw new IllegalArgumentException("Неверный номер партии: " + result.game());
