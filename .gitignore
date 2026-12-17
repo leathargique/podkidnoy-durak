@@ -1,4 +1,7 @@
-target/
+out/
 *.class
+saves/
+.idea/
 *.iml
-.vscode/
+*.tmp
+target/
