@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
+
 /**
  * Механика подкидного дурака (2–5 игроков, колода 36 карт).
  *
