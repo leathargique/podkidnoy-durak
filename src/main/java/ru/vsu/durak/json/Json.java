@@ -230,4 +230,63 @@ public class Json {
     private JsonException error(String message) {
         return new JsonException("JSON, позиция " + pos + ": " + message);
     }
+
+    private static void writeValue(StringBuilder out, Object value, int indent) {
+        if (value == null || value instanceof Boolean || value instanceof Number) {
+            out.append(value);
+        } else if (value instanceof String s) {
+            writeString(out, s);
+        } else if (value instanceof Map<?, ?> map) {
+            out.append('{');
+            String separator = "";
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                out.append(separator);
+                newLine(out, indent + 1);
+                writeString(out, (String) e.getKey());
+                out.append(": ");
+                writeValue(out, e.getValue(), indent + 1);
+                separator = ",";
+            }
+            if (!map.isEmpty()) {
+                newLine(out, indent);
+            }
+            out.append('}');
+        } else if (value instanceof List<?> list) {
+            out.append('[');
+            String separator = "";
+            for (Object item : list) {
+                out.append(separator);
+                newLine(out, indent + 1);
+                writeValue(out, item, indent + 1);
+                separator = ",";
+            }
+            if (!list.isEmpty()) {
+                newLine(out, indent);
+            }
+            out.append(']');
+        } else {
+            throw new JsonException("Неподдерживаемый тип: " + value.getClass());
+        }
+    }
+
+    private static void newLine(StringBuilder out, int indent) {
+        out.append('\n').append("  ".repeat(indent));
+    }
+
+    private static void writeString(StringBuilder out, String s) {
+        out.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\\') {
+                out.append('\\').append(c);
+            } else if (c == '\n') {
+                out.append("\\n");
+            } else if (c < 0x20) {
+                out.append(String.format("\\u%04x", (int) c));
+            } else {
+                out.append(c);
+            }
+        }
+        out.append('"');
+    }
 }
