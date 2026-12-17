@@ -1,5 +1,6 @@
 package ru.vsu.durak.bot;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -37,33 +38,65 @@ public enum Bots implements Bot {
         }
     },
 
-    /** Бережёт старшие карты: в начале партии не подкидывает крупное и лучше возьмёт. */
-    CAUTIOUS {
+    /**
+     * Помнит отбой и взятые карты. Атакует так, чтобы защитнику было труднее отбиться:
+     * сравнивает цену своей карты с числом ещё не вышедших карт, которые её бьют.
+     */
+    COUNTING {
         @Override
         public Action choose(PlayerView view, List<Action> legal, Random random) {
-            Optional<Action> best = cheapest(view.trump(), legal);
-            if (best.isEmpty()) {
-                return legal.get(0);
+            if (!has(legal, Action.Type.ATTACK)) {
+                return GREEDY.choose(view, legal, random);
             }
-            Card card = best.get().card();
-            boolean early = view.deckSize() > 6;
-            boolean high = card.getRank().ordinal() >= Rank.JACK.ordinal();
-            boolean trump = card.getSuit() == view.trump();
-            if (has(legal, Action.Type.PASS) && early && (high || trump)) {
+            List<Card> unseen = unseen(view);
+            Action best = legal.stream()
+                    .filter(a -> a.type() == Action.Type.ATTACK)
+                    .min(Comparator.comparingDouble(a -> attackScore(view, unseen, a.card())))
+                    .orElseThrow();
+            if (has(legal, Action.Type.PASS) && view.deckSize() > 0
+                    && best.card().getSuit() == view.trump()) {
                 return find(legal, Action.Type.PASS);
             }
-            if (has(legal, Action.Type.TAKE) && early && high && trump) {
-                return find(legal, Action.Type.TAKE);
-            }
-            return best.get();
+            return best;
         }
     };
 
-    public static Bots byName(String name) {
+    private static final double BEATER_WEIGHT = 0.5;
+    private static final double KNOWN_BEATER_PENALTY = 5;
+
+    /** Карты, местонахождение которых игроку неизвестно. */
+    private static List<Card> unseen(PlayerView view) {
+        List<Card> result = new ArrayList<>();
+        for (Suit suit : Suit.values()) {
+            for (Rank rank : Rank.values()) {
+                Card card = new Card(suit, rank);
+                if (!view.hand().contains(card) && !view.memory().discard().contains(card)
+                        && view.memory().held().stream().noneMatch(h -> h.contains(card))) {
+                    result.add(card);
+                }
+            }
+        }
+        return result;
+    }
+
+    /** Чем меньше, тем выгоднее атаковать этой картой. */
+    private static double attackScore(PlayerView view, List<Card> unseen, Card card) {
+        long beaters = unseen.stream().filter(c -> c.beats(card, view.trump())).count();
+        boolean known = view.memory().held().get(view.defender()).stream()
+                .anyMatch(c -> c.beats(card, view.trump()));
+        return cost(view.trump(), card) + BEATER_WEIGHT * beaters + (known ? KNOWN_BEATER_PENALTY : 0);
+    }
+
+    private static int cost(Suit trump, Card card) {
+        return card.getRank().ordinal() + (card.getSuit() == trump ? 9 : 0);
+    }
+
+
+   public static Bots byName(String name) {
         try {
             return valueOf(name.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Неизвестный бот: " + name + " (random, greedy, cautious)");
+            throw new IllegalArgumentException("Неизвестный бот: " + name + " (random, greedy, counting)");
         }
     }
 
@@ -74,8 +107,7 @@ public enum Bots implements Bot {
     private static Optional<Action> cheapest(Suit trump, List<Action> legal) {
         return legal.stream()
                 .filter(a -> a.card() != null)
-                .min(Comparator.comparingInt(a -> a.card().getRank().ordinal()
-                        + (a.card().getSuit() == trump ? 100 : 0)));
+                .min(Comparator.comparingInt(a -> cost(trump, a.card())));
     }
 
     private static boolean has(List<Action> legal, Action.Type type) {
