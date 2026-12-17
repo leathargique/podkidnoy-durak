@@ -7,19 +7,28 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import ru.vsu.durak.bot.Bots;
 import ru.vsu.durak.save.GameStorage;
 import ru.vsu.durak.session.Session;
+import ru.vsu.durak.tournament.Tournament;
+import ru.vsu.durak.tournament.TournamentConfig;
+import ru.vsu.durak.tournament.TournamentStorage;
 
 /** Точка входа. */
 public final class Main {
     private static final String USAGE = """
             play   [--players human,greedy] [--seed N] [--save файл]
             load   <файл>
-            replay <файл>""";
+            replay <файл>
+            tournament [--bots random,greedy,counting] [--games 1000] [--threads N] [--seed N] [--out файл]
+            resume <турнир.json> [--threads N]
+            export <турнир.json> <номер партии> <партия.json>""";
 
     private Main() {
     }
@@ -52,6 +61,32 @@ public final class Main {
                 new ConsoleGame(saved.session(), saved.players(), path, in, out).run();
             }
             case "replay" -> replay(Path.of(argument(args, 1)), out);
+            case "tournament" -> {
+                Map<String, String> options = options(args, 1);
+                List<Bots> bots = Arrays.stream(options.getOrDefault("bots", "random,greedy,counting").split(","))
+                        .map(Bots::byName).toList();
+                Tournament tournament = new Tournament(new TournamentConfig(bots,
+                        Integer.parseInt(options.getOrDefault("games", "1000")),
+                        Long.parseLong(options.getOrDefault("seed", "1")), 5000));
+                Path file = options.containsKey("out") ? Path.of(options.get("out")) : null;
+                runTournament(tournament, threads(options), file, out);
+            }
+            case "resume" -> {
+                Path file = Path.of(argument(args, 1));
+                runTournament(TournamentStorage.load(file), threads(options(args, 2)), file, out);
+            }
+            case "export" -> {
+                TournamentConfig config = TournamentStorage.load(Path.of(argument(args, 1))).getConfig();
+                int number = Integer.parseInt(argument(args, 2));
+                if (number < 0 || number >= config.games()) {
+                    throw new IllegalArgumentException("Номер партии от 0 до " + (config.games() - 1));
+                }
+                List<String> seats = new ArrayList<>();
+                for (int seat = 0; seat < config.bots().size(); seat++) {
+                    seats.add(config.bots().get(config.participant(number, seat)).id());
+                }
+                GameStorage.save(Path.of(argument(args, 3)), Tournament.playGame(config, number), seats);
+            }
             default -> out.println(USAGE);
         }
     }
@@ -63,6 +98,24 @@ public final class Main {
         for (Session.Entry entry : saved.session().getJournal()) {
             copy.apply(entry).forEach(e -> out.println(EventPrinter.describe(e)));
         }
+    }
+
+    private static void runTournament(Tournament tournament, int threads, Path file, PrintStream out) {
+        try {
+            tournament.run(threads, 100, t -> {
+                if (file != null) {
+                    TournamentStorage.save(file, t);
+                }
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        out.print(tournament.report());
+    }
+
+    private static int threads(Map<String, String> options) {
+        return options.containsKey("threads")
+                ? Integer.parseInt(options.get("threads")) : Runtime.getRuntime().availableProcessors();
     }
 
     private static String argument(String[] args, int index) {
